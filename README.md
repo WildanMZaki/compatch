@@ -26,7 +26,7 @@ Compatch is ideal for:
 ## Installation
 Since `compatch` is a single bash script, installation is as easy as downloading it and making it executable:
 ```bash
-curl -sL https://raw.githubusercontent.com/yourorg/compatch/main/compatch.sh -o compatch
+curl -sL https://raw.githubusercontent.com/WildanMZaki/compatch/main/compatch.sh -o compatch
 chmod +x compatch
 sudo mv compatch /usr/local/bin/
 ```
