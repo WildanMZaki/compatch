@@ -18,7 +18,8 @@ Compatch is ideal for:
 - **Granular updates**: When you need changes from a specific commit without doing a full `git pull`.
 
 ## Features
-* **Modular subcommands**: `apply`, `pr`, `rollback`, `history`, `cleanup`
+* **Modular subcommands**: `apply`, `pr`, `compare`, `rollback`, `history`, `cleanup`
+* **Path Prefix Stripping**: Easily map nested repository structures to flattened local deployments using `--strip-prefix` (e.g., mapping `app/` in GitHub directly to `/var/www/html`).
 * **Private Repository Support**: Works flawlessly with private repositories via `GITHUB_TOKEN`.
 * **Deterministic Rollbacks**: Every operation is tracked with a manifest, file backups, and hash checking to prevent destructive rollbacks over manual edits ("deploy drift").
 * **Security First**: Built-in path traversal protection prevents malicious commits from escaping the target working directory.
@@ -59,20 +60,33 @@ compatch pr <pr-number> --repo owner/repo
 ```
 *Use `--force` to bypass the PR open state check.*
 
-### 3. Rollback an Operation
+### 3. Compare Branches or Commits
+Fetches all files changed between a base and a head branch/commit, and applies them. Ideal for applying massive updates between branches.
+```bash
+compatch compare main feature-branch --repo owner/repo
+```
+
+### 4. Strip Directory Prefixes
+If your local deployment is mounted at a subfolder of your GitHub repository (e.g., your repo has `app/application` but your local root is just `application`), you can automatically strip the prefix when patching. Files outside the specified prefix will be safely skipped.
+```bash
+compatch apply <commit-sha> --repo owner/repo --strip-prefix "app/"
+compatch compare main feature-branch --repo owner/repo --strip-prefix "app/"
+```
+
+### 5. Rollback an Operation
 Every `apply` or `pr` generates a unique Operation ID (e.g., `20231024-153022-a1b2c3d4`).
 ```bash
 compatch rollback <op-id>
 ```
 If a file has been manually edited after the patch was applied, rollback will detect the hash drift and abort. Use `--force` to overwrite manual edits.
 
-### 4. View History
+### 6. View History
 List all past operations and their targets.
 ```bash
 compatch history
 ```
 
-### 5. Cleanup Backups
+### 7. Cleanup Backups
 Purge old backups to free up disk space. Default is to keep operations from the last 7 days.
 ```bash
 compatch cleanup --keep 14

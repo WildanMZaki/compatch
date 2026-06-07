@@ -13,6 +13,7 @@ IFS=$'\n\t'
 TOKEN="${GITHUB_TOKEN:-}"
 DRY_RUN=false
 FORCE=false
+STRIP_PREFIX=""
 BASE_DIR="$(pwd)"
 COMPATCH_DIR="${COMPATCH_DIR:-$HOME/.compatch}"
 COMPATCH_RUN_DIR="${TMPDIR:-/tmp}/compatch/run_$$_${RANDOM}"
@@ -148,8 +149,23 @@ apply_patch_engine() {
         filename=$(echo "$file_info" | jq -r '.filename')
         status=$(echo "$file_info" | jq -r '.status')
         
+        local original_filename="$filename"
+        if [[ -n "${STRIP_PREFIX:-}" ]]; then
+            if [[ "$filename" == "$STRIP_PREFIX"* ]]; then
+                filename="${filename#"$STRIP_PREFIX"}"
+            else
+                log_warn "File $original_filename does not match prefix '$STRIP_PREFIX', skipping."
+                skipped=$((skipped + 1))
+                continue
+            fi
+        fi
+        
         echo ""
-        log_info "File:   $filename ($status)"
+        if [[ "$original_filename" != "$filename" ]]; then
+            log_info "File:   $original_filename -> $filename ($status)"
+        else
+            log_info "File:   $filename ($status)"
+        fi
         
         local safe_file
         safe_file=$(safe_path "$filename") || {
@@ -187,7 +203,8 @@ apply_patch_engine() {
         fi
         
         # Download new content
-        local contents_url="https://api.github.com/repos/${repo}/contents/${filename}?ref=${target_ref}"
+        local url_filename="${original_filename// /%20}"
+        local contents_url="https://api.github.com/repos/${repo}/contents/${url_filename}?ref=${target_ref}"
         local temp_file="$COMPATCH_RUN_DIR/file_dl_tmp"
         local http_code
         http_code=$(curl -sL \
@@ -241,6 +258,7 @@ cmd_apply() {
             --repo) repo="${2:-}"; shift 2 ;;
             --dry-run) DRY_RUN=true; shift ;;
             --force) FORCE=true; shift ;;
+            --strip-prefix) STRIP_PREFIX="${2:-}"; shift 2 ;;
             -*) log_error "Unknown option: $1"; exit 1 ;;
             *) commit="$1"; shift ;;
         esac
@@ -267,6 +285,7 @@ cmd_pr() {
             --repo) repo="${2:-}"; shift 2 ;;
             --dry-run) DRY_RUN=true; shift ;;
             --force) FORCE=true; shift ;;
+            --strip-prefix) STRIP_PREFIX="${2:-}"; shift 2 ;;
             -*) log_error "Unknown option: $1"; exit 1 ;;
             *) pr="$1"; shift ;;
         esac
@@ -302,6 +321,41 @@ cmd_pr() {
     api_json=$(jq -n --argjson f "$files_resp" '{files: $f}')
     
     apply_patch_engine "$repo" "$pr_head_sha" "$api_json"
+}
+
+cmd_compare() {
+    local repo="" base="" head=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --repo) repo="${2:-}"; shift 2 ;;
+            --dry-run) DRY_RUN=true; shift ;;
+            --force) FORCE=true; shift ;;
+            --strip-prefix) STRIP_PREFIX="${2:-}"; shift 2 ;;
+            -*) log_error "Unknown option: $1"; exit 1 ;;
+            *) 
+                if [[ -z "$base" ]]; then base="$1"
+                elif [[ -z "$head" ]]; then head="$1"
+                fi
+                shift ;;
+        esac
+    done
+    
+    [[ -z "$repo" || -z "$base" || -z "$head" ]] && { log_error "Usage: compatch compare <base> <head> --repo owner/repo"; exit 1; }
+    check_token
+    
+    log_info "Fetching comparison ${base}...${head} from $repo..."
+    local api_response
+    api_response=$(github_api "/repos/${repo}/compare/${base}...${head}") || exit 1
+    
+    local files_count
+    files_count=$(echo "$api_response" | jq '.files | length')
+    [[ "$files_count" -eq 0 ]] && { log_warn "No files in comparison."; exit 0; }
+    
+    local target_ref
+    target_ref=$(echo "$api_response" | jq -r '.commits[-1].sha // empty')
+    [[ -z "$target_ref" ]] && target_ref="$head"
+    
+    apply_patch_engine "$repo" "$target_ref" "$api_response"
 }
 
 cmd_rollback() {
@@ -419,17 +473,19 @@ compatch - GitHub Commit Patcher
 Usage:
   export GITHUB_TOKEN="ghp_xxx"
   
-  compatch apply <commit-sha> --repo owner/repo [--dry-run] [--force]
-  compatch pr <pr-number> --repo owner/repo [--dry-run] [--force]
+  compatch apply <commit-sha> --repo owner/repo [--dry-run] [--force] [--strip-prefix <prefix>]
+  compatch pr <pr-number> --repo owner/repo [--dry-run] [--force] [--strip-prefix <prefix>]
+  compatch compare <base> <head> --repo owner/repo [--dry-run] [--force] [--strip-prefix <prefix>]
   compatch rollback <op-id> [--dry-run] [--force]
   compatch history
   compatch cleanup [--keep <days>]
 
 Options:
-  --repo       GitHub repository in owner/repo format
-  --dry-run    Preview changes without applying them
-  --force      Bypass safety checks (PR open state, drift hash check)
-  --help       Show this help message
+  --repo           GitHub repository in owner/repo format
+  --dry-run        Preview changes without applying them
+  --force          Bypass safety checks (PR open state, drift hash check)
+  --strip-prefix   Remove the specified prefix from file paths (e.g., 'app/')
+  --help           Show this help message
 
 Environment:
   GITHUB_TOKEN  GitHub Personal Access Token (required for GitHub API)
@@ -455,6 +511,7 @@ shift
 case "$SUBCOMMAND" in
     apply) cmd_apply "$@" ;;
     pr) cmd_pr "$@" ;;
+    compare) cmd_compare "$@" ;;
     rollback) cmd_rollback "$@" ;;
     history) cmd_history "$@" ;;
     cleanup) cmd_cleanup "$@" ;;
